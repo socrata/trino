@@ -33,13 +33,13 @@ public class TestOAuth2TokenExchangeResource
     public void testPendingResponseUsesExternalTokenUri()
     {
         UUID authId = UUID.fromString("7dd9db55-0354-4a72-965e-0bdc64d09e89");
-        UriInfo uriInfo = proxy(UriInfo.class, (instance, method, arguments) -> {
+        UriInfo uriInfo = proxy(UriInfo.class, (_, method, _) -> {
             if (method.getName().equals("getBaseUriBuilder")) {
                 return UriBuilder.fromUri("https://trino.example.com/");
             }
             throw new UnsupportedOperationException(method.toString());
         });
-        HttpHeaders httpHeaders = proxy(HttpHeaders.class, (instance, method, arguments) -> {
+        HttpHeaders httpHeaders = proxy(HttpHeaders.class, (_, method, arguments) -> {
             if (method.getName().equals("getHeaderString")) {
                 assertThat(arguments).containsExactly("X-Forwarded-Prefix");
                 return "/proxy";

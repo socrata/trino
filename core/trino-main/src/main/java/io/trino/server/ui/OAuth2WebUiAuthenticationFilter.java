@@ -43,6 +43,7 @@ import static io.trino.server.ServletSecurityUtils.setAuthenticatedIdentity;
 import static io.trino.server.security.oauth2.OAuth2CallbackResource.CALLBACK_ENDPOINT;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.TRINO_FORM_LOGIN;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_DISABLED;
+import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOCATION;
 import static jakarta.ws.rs.core.Response.Status.UNAUTHORIZED;
 import static java.util.Objects.requireNonNull;
 import static java.util.Objects.requireNonNullElse;

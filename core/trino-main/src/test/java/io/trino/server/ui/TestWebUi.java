@@ -113,8 +113,8 @@ import static io.trino.server.ui.FormWebUiAuthenticationFilter.LEGACY_LOGIN_FORM
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.LEGACY_UI_LOGIN;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.LEGACY_UI_LOGOUT;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_DISABLED;
-import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOGIN_FORM;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOCATION;
+import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOGIN_FORM;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOGOUT;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_OAUTH2_LOGOUT;
 import static io.trino.server.ui.OAuthIdTokenCookie.ID_TOKEN_COOKIE;
