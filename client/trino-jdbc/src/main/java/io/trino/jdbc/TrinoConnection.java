@@ -205,7 +205,7 @@ public class TrinoConnection
     {
         HttpUrl url = HttpUrl.get(httpUri)
                 .newBuilder()
-                .encodedPath("/v1/info")
+                .addPathSegments("v1/info")
                 .build();
 
         Request request = new Request.Builder()
@@ -234,7 +234,7 @@ public class TrinoConnection
     {
         HttpUrl url = HttpUrl.get(httpUri)
                 .newBuilder()
-                .encodedPath("/v1/statement")
+                .addPathSegments("v1/statement")
                 .build();
 
         Request headRequest = new Request.Builder()

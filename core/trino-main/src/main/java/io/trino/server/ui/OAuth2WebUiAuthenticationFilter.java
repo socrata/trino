@@ -155,14 +155,16 @@ public class OAuth2WebUiAuthenticationFilter
     private void redirectForNewToken(ContainerRequestContext request, String refreshToken)
             throws ChallengeFailedException
     {
+        ExternalUriInfo externalUriInfo = ExternalUriInfo.from(request);
+        String uiPath = externalUriInfo.absolutePath(UI_LOCATION).getRawPath();
         OAuth2Client.Response response = client.refreshTokens(refreshToken);
         String serializedToken = tokenPairSerializer.serialize(TokenPair.fromOAuth2Response(response));
         Instant newExpirationTime = tokenExpiration.map(expiration -> Instant.now().plus(expiration)).orElse(response.getExpiration());
-        Response.ResponseBuilder builder = Response.temporaryRedirect(ExternalUriInfo.from(request).fullRequestUri())
-                .cookie(OAuthWebUiCookie.create(serializedToken, newExpirationTime));
+        Response.ResponseBuilder builder = Response.temporaryRedirect(externalUriInfo.fullRequestUri())
+                .cookie(OAuthWebUiCookie.create(serializedToken, newExpirationTime, uiPath));
 
         OAuthIdTokenCookie.read(request.getCookies())
-                .ifPresent(idToken -> builder.cookie(OAuthIdTokenCookie.create(idToken, newExpirationTime)));
+                .ifPresent(idToken -> builder.cookie(OAuthIdTokenCookie.create(idToken, newExpirationTime, uiPath)));
 
         request.abortWith(builder.build());
     }
@@ -181,7 +183,7 @@ public class OAuth2WebUiAuthenticationFilter
     private void startOAuth2Challenge(ContainerRequestContext request)
     {
         request.abortWith(service.startOAuth2Challenge(
-                request.getUriInfo().getBaseUri().resolve(CALLBACK_ENDPOINT),
+                ExternalUriInfo.from(request).absolutePath(CALLBACK_ENDPOINT),
                 Optional.empty()));
     }
 

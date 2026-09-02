@@ -15,7 +15,9 @@ package io.trino.server.ui;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.inject.Inject;
+import io.trino.server.ExternalUriInfo;
 import io.trino.server.security.ResourceSecurity;
+import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.GET;
@@ -34,6 +36,7 @@ import java.util.Optional;
 import static com.google.common.base.Strings.emptyToNull;
 import static io.trino.server.security.ResourceSecurity.AccessType.WEB_UI;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_AUTH_INFO;
+import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_COOKIE_PATH;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOGIN_FORM;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOGOUT;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.getDeleteCookies;
@@ -65,7 +68,7 @@ public class LoginResource
 
     @POST
     @Path(UI_LOGIN_FORM)
-    public Response login(LoginForm loginForm, @Context SecurityContext securityContext)
+    public Response login(LoginForm loginForm, @Context SecurityContext securityContext, @BeanParam ExternalUriInfo externalUriInfo)
     {
         String username = emptyToNull(loginForm.username());
         String password = emptyToNull(loginForm.password());
@@ -74,7 +77,12 @@ public class LoginResource
             throw new ForbiddenException();
         }
 
-        Optional<NewCookie[]> authenticationCookie = formWebUiAuthenticationManager.checkLoginCredentials(username, password, securityContext.isSecure());
+        String cookiePath = externalUriInfo.absolutePath(UI_COOKIE_PATH).getRawPath();
+        Optional<NewCookie[]> authenticationCookie = formWebUiAuthenticationManager.checkLoginCredentials(
+                username,
+                password,
+                securityContext.isSecure(),
+                cookiePath);
         if (authenticationCookie.isEmpty()) {
             throw new ForbiddenException();
         }
@@ -86,10 +94,11 @@ public class LoginResource
 
     @GET
     @Path(UI_LOGOUT)
-    public Response logout(@Context HttpHeaders httpHeaders, @Context SecurityContext securityContext)
+    public Response logout(@Context HttpHeaders httpHeaders, @Context SecurityContext securityContext, @BeanParam ExternalUriInfo externalUriInfo)
     {
+        String cookiePath = externalUriInfo.absolutePath(UI_COOKIE_PATH).getRawPath();
         return Response.noContent()
-                .cookie(getDeleteCookies(httpHeaders.getCookies(), securityContext.isSecure()))
+                .cookie(getDeleteCookies(httpHeaders.getCookies(), securityContext.isSecure(), cookiePath))
                 .build();
     }
 

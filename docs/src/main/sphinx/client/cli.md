@@ -185,6 +185,9 @@ mode:
 * - `--path`
   - Set the default [SQL path](/sql/set-path) for the session. Useful for
     setting a catalog and schema location for [](udf-catalog).
+* - `--path-prefix`
+  - Prepends an absolute path, such as `/trino`, to coordinator endpoints
+    constructed by the CLI. URLs returned by Trino are followed unchanged.
 * - `--password`
   - Prompts for a password. Use if your Trino server requires password
     authentication. You can set the `TRINO_PASSWORD` environment variable with

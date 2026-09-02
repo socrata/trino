@@ -18,9 +18,19 @@ Set the callback/redirect URL to `https://<trino-coordinator-domain-name>/oauth2
 when configuring an OAuth 2.0 authorization server like an OpenID Connect (OIDC)
 provider.
 
+If the coordinator is externally accessible under a path prefix, set the
+callback/redirect URL to
+`https://<trino-coordinator-domain-name>/<prefix>/oauth2/callback` instead. When
+[forwarded header processing](http-server-process-forwarded) is enabled, Trino
+includes the value of the `X-Forwarded-Prefix` header in the generated callback
+URL. The prefix affects the externally generated URL only; the callback resource
+inside Trino remains `/oauth2/callback`.
+
 If Web UI is enabled, set the post-logout callback URL to
 `https://<trino-coordinator-domain-name>/ui/logout/logout.html` when configuring
-an OAuth 2.0 authentication server like an OpenID Connect (OIDC) provider.
+an OAuth 2.0 authentication server like an OpenID Connect (OIDC) provider. With
+a path prefix, use
+`https://<trino-coordinator-domain-name>/<prefix>/ui/logout/logout.html`.
 
 Using {doc}`TLS <tls>` and {doc}`a configured shared secret
 </security/internal-communication>` is required for OAuth 2.0 authentication.

@@ -64,7 +64,7 @@ public class OAuth2CallbackResource
             @BeanParam ExternalUriInfo externalUriInfo)
     {
         if (error != null) {
-            return service.handleOAuth2Error(state, URLEncoder.encode(error, UTF_8), errorDescription, errorUri);
+            return service.handleOAuth2Error(state, URLEncoder.encode(error, UTF_8), errorDescription, errorUri, externalUriInfo);
         }
 
         try {
@@ -75,7 +75,7 @@ public class OAuth2CallbackResource
         catch (RuntimeException e) {
             LOG.debug(e, "Authentication response could not be verified: state=%s", state);
             return Response.status(BAD_REQUEST)
-                    .cookie(NonceCookie.delete())
+                    .cookie(NonceCookie.delete(externalUriInfo.absolutePath(CALLBACK_ENDPOINT).getRawPath()))
                     .entity(service.getInternalFailureHtml("Authentication response could not be verified"))
                     .build();
         }

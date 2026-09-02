@@ -48,13 +48,19 @@ public class MultipartUiCookie
 
     public NewCookie[] create(String token, Instant tokenExpiration, boolean isSecure)
     {
+        return create(token, tokenExpiration, isSecure, location);
+    }
+
+    public NewCookie[] create(String token, Instant tokenExpiration, boolean isSecure, String path)
+    {
+        requireNonNull(path, "path is null");
         Date expiration = Optional.ofNullable(tokenExpiration).map(Date::from).orElse(null);
         ImmutableList.Builder<NewCookie> cookiesToSet = ImmutableList.builder();
         int index = 0;
         for (String part : splitValueByLength(token)) {
             cookiesToSet.add(new NewCookie.Builder(cookieName(index++))
                     .value(part)
-                    .path(location)
+                    .path(path)
                     .expiry(expiration)
                     .secure(isSecure)
                     .httpOnly(true)
@@ -87,11 +93,17 @@ public class MultipartUiCookie
 
     public NewCookie[] delete(Map<String, ? extends Cookie> existingCookies, boolean isSecured)
     {
+        return delete(existingCookies, isSecured, location);
+    }
+
+    public NewCookie[] delete(Map<String, ? extends Cookie> existingCookies, boolean isSecured, String path)
+    {
+        requireNonNull(path, "path is null");
         ImmutableSet.Builder<NewCookie> cookiesToDelete = ImmutableSet.builder();
-        cookiesToDelete.add(deleteCookie(cookieName, isSecured)); // Always invalidate first cookie even if it doesn't exist
+        cookiesToDelete.add(deleteCookie(cookieName, isSecured, path)); // Always invalidate first cookie even if it doesn't exist
         for (Cookie existingCookie : existingCookies.values()) {
             if (matchesName(existingCookie)) {
-                cookiesToDelete.add(deleteCookie(existingCookie.getName(), isSecured));
+                cookiesToDelete.add(deleteCookie(existingCookie.getName(), isSecured, path));
             }
         }
         return cookiesToDelete.build().toArray(new NewCookie[0]);
@@ -123,11 +135,11 @@ public class MultipartUiCookie
         return MAXIMUM_COOKIE_SIZE - cookieName(999).length();
     }
 
-    private NewCookie deleteCookie(String name, boolean isSecured)
+    private NewCookie deleteCookie(String name, boolean isSecured, String path)
     {
         return new NewCookie.Builder(name)
                 .value("delete")
-                .path(location)
+                .path(path)
                 .maxAge(0)
                 .secure(isSecured)
                 .httpOnly(true)

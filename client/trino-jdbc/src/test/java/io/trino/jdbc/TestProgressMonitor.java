@@ -47,6 +47,7 @@ import java.util.function.Consumer;
 import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.net.HttpHeaders.CONTENT_TYPE;
 import static java.lang.String.format;
+import static java.net.HttpURLConnection.HTTP_NOT_FOUND;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_METHOD;
 import static org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD;
@@ -131,10 +132,69 @@ public class TestProgressMonitor
         }
     }
 
+    @Test
+    public void testPathPrefixAppliesOnlyToClientConstructedRequests()
+            throws Exception
+    {
+        server.enqueue(new MockResponse.Builder()
+                .addHeader(CONTENT_TYPE, "application/json")
+                .body(newQueryResults(null, 1, null, null, "RUNNING"))
+                .build());
+        server.enqueue(new MockResponse.Builder()
+                .addHeader(CONTENT_TYPE, "application/json")
+                .body(newQueryResults(null, null, null, null, "FINISHED"))
+                .build());
+
+        try (Connection connection = createConnection("pathPrefix=/proxy");
+                Statement statement = connection.createStatement();
+                ResultSet resultSet = statement.executeQuery("bogus query for testing")) {
+            assertThat(resultSet.next()).isFalse();
+        }
+
+        assertThat(server.takeRequest().getUrl().encodedPath()).isEqualTo("/proxy/v1/statement");
+        assertThat(server.takeRequest().getUrl().encodedPath()).isEqualTo("/v1/statement/20160128_214710_00012_rk68b/1");
+    }
+
+    @Test
+    public void testPathPrefixAppliesToConnectionValidation()
+            throws Exception
+    {
+        server.enqueue(new MockResponse.Builder().build());
+
+        try (Connection connection = createConnection("pathPrefix=/proxy&validateConnection=true")) {
+            assertThat(connection.isClosed()).isFalse();
+        }
+
+        var request = server.takeRequest();
+        assertThat(request.getMethod()).isEqualTo("HEAD");
+        assertThat(request.getUrl().encodedPath()).isEqualTo("/proxy/v1/statement");
+    }
+
+    @Test
+    public void testPathPrefixAppliesToServerInfo()
+            throws Exception
+    {
+        server.enqueue(new MockResponse.Builder()
+                .code(HTTP_NOT_FOUND)
+                .build());
+
+        try (Connection connection = createConnection("pathPrefix=/proxy")) {
+            assertThat(connection.unwrap(TrinoConnection.class).getServerVersion()).isEmpty();
+        }
+
+        assertThat(server.takeRequest().getUrl().encodedPath()).isEqualTo("/proxy/v1/info");
+    }
+
     private Connection createConnection()
             throws SQLException
     {
-        String url = format("jdbc:trino://%s", server.url("/").uri().getAuthority());
+        return createConnection("");
+    }
+
+    private Connection createConnection(String properties)
+            throws SQLException
+    {
+        String url = format("jdbc:trino://%s%s", server.url("/").uri().getAuthority(), properties.isEmpty() ? "" : "?" + properties);
         return DriverManager.getConnection(url, "test", null);
     }
 

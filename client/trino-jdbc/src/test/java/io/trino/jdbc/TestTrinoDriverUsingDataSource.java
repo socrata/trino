@@ -105,6 +105,20 @@ public class TestTrinoDriverUsingDataSource
     }
 
     @Test
+    public void testPathPrefixProperty()
+    {
+        TrinoDataSource dataSource = new TrinoDataSource();
+
+        assertThat(dataSource.setPathPrefix("/prefix")).isSameAs(dataSource);
+        assertThat(dataSource.getPathPrefix()).isEqualTo("/prefix");
+        assertThat(dataSource.getConnectionProperties()).containsEntry("pathPrefix", "/prefix");
+
+        dataSource.setPathPrefix(null);
+        assertThat(dataSource.getPathPrefix()).isNull();
+        assertThat(dataSource.getConnectionProperties()).doesNotContainKey("pathPrefix");
+    }
+
+    @Test
     @Override
     public void testDriverPropertyInfoEmpty()
             throws Exception

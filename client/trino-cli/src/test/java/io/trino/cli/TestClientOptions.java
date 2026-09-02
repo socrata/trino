@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.net.URI;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.Optional;
@@ -56,6 +57,15 @@ public class TestClientOptions
         Console console = createConsole("--source=test");
         ClientSession session = console.clientOptions.toClientSession(console.clientOptions.getTrinoUri());
         assertThat(session.getSource()).isEqualTo("test");
+    }
+
+    @Test
+    public void testPathPrefix()
+    {
+        Console console = createConsole("--path-prefix=/proxy/");
+        TrinoUri uri = console.clientOptions.getTrinoUri();
+        assertThat(uri.getPathPrefix()).isEqualTo("/proxy");
+        assertThat(console.clientOptions.toClientSession(uri).getServer()).isEqualTo(URI.create("http://localhost:8080/proxy"));
     }
 
     @Test

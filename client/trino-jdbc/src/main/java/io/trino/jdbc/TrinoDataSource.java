@@ -29,6 +29,7 @@ import java.util.logging.Logger;
 
 import static io.trino.client.uri.PropertyName.CATALOG;
 import static io.trino.client.uri.PropertyName.PASSWORD;
+import static io.trino.client.uri.PropertyName.PATH_PREFIX;
 import static io.trino.client.uri.PropertyName.SCHEMA;
 import static io.trino.client.uri.PropertyName.SESSION_USER;
 import static io.trino.client.uri.PropertyName.SQL_PATH;
@@ -153,6 +154,17 @@ public class TrinoDataSource
     public String getPassword()
     {
         return get(PASSWORD);
+    }
+
+    public TrinoDataSource setPathPrefix(@Nullable String pathPrefix)
+    {
+        update(PATH_PREFIX, pathPrefix);
+        return this;
+    }
+
+    public String getPathPrefix()
+    {
+        return get(PATH_PREFIX);
     }
 
     public TrinoDataSource setCatalog(@Nullable String catalog)

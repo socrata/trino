@@ -101,6 +101,8 @@ import static io.trino.server.security.ResourceSecurity.AccessType.AUTHENTICATED
 import static io.trino.server.security.ResourceSecurity.AccessType.WEB_UI;
 import static io.trino.server.security.jwt.JwtUtil.newJwtBuilder;
 import static io.trino.server.security.jwt.JwtUtil.newJwtParserBuilder;
+import static io.trino.server.security.oauth2.NonceCookie.NONCE_COOKIE;
+import static io.trino.server.security.oauth2.OAuth2CallbackResource.CALLBACK_ENDPOINT;
 import static io.trino.server.security.oauth2.OAuth2Service.NONCE;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOCATION;
 import static io.trino.server.ui.OAuthIdTokenCookie.ID_TOKEN_COOKIE;
@@ -633,6 +635,128 @@ public class TestResourceSecurity
         verifyOAuth2Authenticator(false, true, Optional.empty());
     }
 
+    @Test
+    public void testOAuth2AuthenticatorUsesForwardedPrefix()
+            throws Exception
+    {
+        String forwardedPrefix = "/proxy";
+        try (TokenServer tokenServer = new TokenServer(Optional.empty());
+                TestingTrinoServer server = TestingTrinoServer.builder()
+                        .setProperties(ImmutableMap.<String, String>builder()
+                                .putAll(SECURE_PROPERTIES)
+                                .put("web-ui.enabled", "false")
+                                .put("http-server.authentication.type", "oauth2")
+                                .putAll(getOAuth2Properties(tokenServer))
+                                .put("http-server.authentication.oauth2.refresh-tokens", "true")
+                                .buildOrThrow())
+                        .setAdditionalModule(oauth2Module(tokenServer))
+                        .setSystemAccessControl(TestSystemAccessControl.NO_IMPERSONATION)
+                        .build()) {
+            URI baseUri = server.getInstance(Key.get(HttpServerInfo.class)).getHttpsUri();
+            Request request = new Request.Builder()
+                    .url(getAuthorizedUserLocation(baseUri))
+                    .header("X-Forwarded-Prefix", forwardedPrefix)
+                    .build();
+
+            URI initiateUri;
+            URI tokenUri;
+            try (Response response = client.newCall(request).execute()) {
+                assertThat(response.code()).isEqualTo(SC_UNAUTHORIZED);
+                Matcher matcher = Pattern.compile("Bearer x_redirect_server=\"(.+)\", x_token_server=\"(.+)\"")
+                        .matcher(requireNonNull(response.header(WWW_AUTHENTICATE)));
+                assertThat(matcher.matches()).isTrue();
+                initiateUri = URI.create(matcher.group(1));
+                tokenUri = URI.create(matcher.group(2));
+                assertThat(initiateUri.getRawPath()).startsWith(forwardedPrefix + "/oauth2/token/initiate/");
+                assertThat(tokenUri.getRawPath()).startsWith(forwardedPrefix + "/oauth2/token/");
+            }
+
+            // The prefix is stripped before routing the request to Trino, while the header is preserved.
+            HttpCookie nonceCookie;
+            String state;
+            request = new Request.Builder()
+                    .url(withoutForwardedPrefix(baseUri, initiateUri, forwardedPrefix).toString())
+                    .header("X-Forwarded-Prefix", forwardedPrefix)
+                    .build();
+            try (Response response = client.newCall(request).execute()) {
+                assertThat(response.code()).isEqualTo(SC_SEE_OTHER);
+                URI authorizationUri = URI.create(requireNonNull(response.header(LOCATION)));
+                state = requireNonNull(authorizationUri.getRawQuery());
+                nonceCookie = HttpCookie.parse(requireNonNull(response.header(SET_COOKIE))).get(0);
+                assertThat(nonceCookie.getName()).isEqualTo(NONCE_COOKIE);
+                assertThat(nonceCookie.getPath()).isEqualTo(forwardedPrefix + CALLBACK_ENDPOINT);
+                assertThat(tokenServer.getAuthorizationCallbackUri())
+                        .isEqualTo(uriBuilderFrom(baseUri).replacePath(forwardedPrefix + CALLBACK_ENDPOINT).build());
+            }
+
+            request = new Request.Builder()
+                    .url(uriBuilderFrom(baseUri)
+                            .replacePath(CALLBACK_ENDPOINT)
+                            .addParameter("code", "TEST_CODE")
+                            .addParameter("state", state)
+                            .build()
+                            .toString())
+                    .header("X-Forwarded-Prefix", forwardedPrefix)
+                    .header("Cookie", nonceCookie.getName() + "=" + nonceCookie.getValue())
+                    .build();
+            try (Response response = client.newCall(request).execute()) {
+                assertThat(response.code()).isEqualTo(SC_OK);
+                assertThat(tokenServer.getTokenCallbackUri())
+                        .isEqualTo(uriBuilderFrom(baseUri).replacePath(forwardedPrefix + CALLBACK_ENDPOINT).build());
+
+                HttpCookie deletedNonce = response.headers(SET_COOKIE).stream()
+                        .flatMap(header -> HttpCookie.parse(header).stream())
+                        .filter(cookie -> cookie.getName().equals(NONCE_COOKIE))
+                        .findFirst()
+                        .orElseThrow();
+                assertThat(deletedNonce.getPath()).isEqualTo(forwardedPrefix + CALLBACK_ENDPOINT);
+                assertThat(deletedNonce.getMaxAge()).isZero();
+            }
+
+            TokenPairSerializer serializer = server.getInstance(Key.get(TokenPairSerializer.class));
+            TokenPair tokenPair = serializer.deserialize(getOauthToken(
+                    client,
+                    withoutForwardedPrefix(baseUri, tokenUri, forwardedPrefix).toString(),
+                    Optional.of(forwardedPrefix)));
+            assertThat(tokenPair.accessToken()).isEqualTo(tokenServer.getAccessToken());
+            assertThat(tokenPair.refreshToken()).contains(tokenServer.getRefreshToken());
+
+            String expiredToken = serializer.serialize(TokenPair.withAccessAndRefreshTokens(
+                    tokenServer.getAccessToken(),
+                    Date.from(now().minus(1, ChronoUnit.MINUTES)),
+                    tokenServer.getRefreshToken()));
+            request = new Request.Builder()
+                    .url(getAuthorizedUserLocation(baseUri))
+                    .header("X-Forwarded-Prefix", forwardedPrefix)
+                    .header(AUTHORIZATION, "Bearer " + expiredToken)
+                    .build();
+            URI refreshTokenUri;
+            try (Response response = client.newCall(request).execute()) {
+                assertThat(response.code()).isEqualTo(SC_UNAUTHORIZED);
+                Matcher matcher = Pattern.compile("Bearer x_token_server=\"(.+)\"")
+                        .matcher(requireNonNull(response.header(WWW_AUTHENTICATE)));
+                assertThat(matcher.matches()).isTrue();
+                refreshTokenUri = URI.create(matcher.group(1));
+                assertThat(refreshTokenUri.getRawPath()).startsWith(forwardedPrefix + "/oauth2/token/");
+            }
+
+            TokenPair refreshedTokenPair = serializer.deserialize(getOauthToken(
+                    client,
+                    withoutForwardedPrefix(baseUri, refreshTokenUri, forwardedPrefix).toString(),
+                    Optional.of(forwardedPrefix)));
+            assertThat(refreshedTokenPair.accessToken()).isEqualTo(tokenServer.getAccessToken());
+            assertThat(refreshedTokenPair.refreshToken()).contains(tokenServer.getRefreshToken());
+        }
+    }
+
+    private static URI withoutForwardedPrefix(URI baseUri, URI externalUri, String forwardedPrefix)
+    {
+        assertThat(externalUri.getRawPath()).startsWith(forwardedPrefix);
+        return uriBuilderFrom(baseUri)
+                .replacePath(externalUri.getRawPath().substring(forwardedPrefix.length()))
+                .build();
+    }
+
     private void verifyOAuth2Authenticator(boolean webUiEnabled, boolean refreshTokensEnabled, Optional<String> principalField)
             throws Exception
     {
@@ -1015,9 +1139,16 @@ public class TestResourceSecurity
     private static String getOauthToken(OkHttpClient client, String url)
             throws IOException
     {
-        Request request = new Request.Builder()
-                .url(url)
-                .build();
+        return getOauthToken(client, url, Optional.empty());
+    }
+
+    private static String getOauthToken(OkHttpClient client, String url, Optional<String> forwardedPrefix)
+            throws IOException
+    {
+        Request.Builder requestBuilder = new Request.Builder()
+                .url(url);
+        forwardedPrefix.ifPresent(prefix -> requestBuilder.header("X-Forwarded-Prefix", prefix));
+        Request request = requestBuilder.build();
         try (Response response = client.newCall(request).execute()) {
             String body = requireNonNull(response.body()).string();
             return json.readValue(body, TokenDTO.class).token;
@@ -1035,6 +1166,8 @@ public class TestResourceSecurity
         private final Optional<String> principalField;
         private final TestingHttpServer jwkServer;
         private final String accessToken;
+        private volatile URI authorizationCallbackUri;
+        private volatile URI tokenCallbackUri;
 
         public TokenServer(Optional<String> principalField)
                 throws Exception
@@ -1062,7 +1195,10 @@ public class TestResourceSecurity
                 @Override
                 public Request createAuthorizationRequest(String state, URI callbackUri)
                 {
-                    return new Request(URI.create("http://example.com/authorize?" + state), Optional.of(UUID.randomUUID().toString()));
+                    authorizationCallbackUri = callbackUri;
+                    return new Request(
+                            URI.create("http://example.com/authorize?" + state),
+                            Optional.of(UUID.randomUUID().toString()));
                 }
 
                 @Override
@@ -1071,7 +1207,12 @@ public class TestResourceSecurity
                     if (!"TEST_CODE".equals(code)) {
                         throw new IllegalArgumentException("Expected TEST_CODE");
                     }
-                    return new Response(accessToken, now().plus(5, ChronoUnit.MINUTES), Optional.of(issueIdToken(nonce.map(TestResourceSecurity::hashNonce))), Optional.of(REFRESH_TOKEN));
+                    tokenCallbackUri = callbackUri;
+                    return new Response(
+                            accessToken,
+                            now().plus(5, ChronoUnit.MINUTES),
+                            Optional.of(issueIdToken(nonce.map(TestResourceSecurity::hashNonce))),
+                            Optional.of(REFRESH_TOKEN));
                 }
 
                 @Override
@@ -1084,7 +1225,14 @@ public class TestResourceSecurity
                 public Response refreshTokens(String refreshToken)
                         throws ChallengeFailedException
                 {
-                    throw new UnsupportedOperationException("refresh tokens not supported");
+                    if (!REFRESH_TOKEN.equals(refreshToken)) {
+                        throw new ChallengeFailedException("Unexpected refresh token");
+                    }
+                    return new Response(
+                            accessToken,
+                            now().plus(5, ChronoUnit.MINUTES),
+                            Optional.empty(),
+                            Optional.of(REFRESH_TOKEN));
                 }
 
                 @Override
@@ -1123,6 +1271,16 @@ public class TestResourceSecurity
         public String getRefreshToken()
         {
             return REFRESH_TOKEN;
+        }
+
+        public URI getAuthorizationCallbackUri()
+        {
+            return requireNonNull(authorizationCallbackUri, "authorization callback URI was not recorded");
+        }
+
+        public URI getTokenCallbackUri()
+        {
+            return requireNonNull(tokenCallbackUri, "token callback URI was not recorded");
         }
 
         public String issueAccessToken()

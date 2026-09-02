@@ -144,6 +144,9 @@ may not be specified using both methods.
 * - `path`
   - Set the default [SQL path](/sql/set-path) for the session. Useful for
     setting a catalog and schema location for [](udf-catalog).
+* - `pathPrefix`
+  - Prepends an absolute path, such as `/trino`, to coordinator endpoints
+    constructed by the driver. URLs returned by Trino are followed unchanged.
 * - `traceToken`
   - Trace token for correlating requests across systems.
 * - `source`

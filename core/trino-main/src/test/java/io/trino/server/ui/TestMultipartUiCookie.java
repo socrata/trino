@@ -56,6 +56,20 @@ class TestMultipartUiCookie
     }
 
     @Test
+    public void testPathOverride()
+    {
+        String path = "/prefix/location";
+        NewCookie[] newCookies = COOKIE.create("value", Instant.EPOCH, true, path);
+        assertThat(newCookies)
+                .extracting(NewCookie::getPath)
+                .containsExactly(path);
+
+        assertThat(COOKIE.delete(cookies(newCookies), true, path))
+                .extracting(NewCookie::getPath)
+                .containsExactly(path);
+    }
+
+    @Test
     public void testLongValueRoundTrip()
     {
         String longToken = "123456789".repeat(1000); // > 4096 cookie value length limit

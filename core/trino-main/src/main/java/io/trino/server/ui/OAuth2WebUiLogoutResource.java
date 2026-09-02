@@ -14,15 +14,15 @@
 package io.trino.server.ui;
 
 import com.google.inject.Inject;
+import io.trino.server.ExternalUriInfo;
 import io.trino.server.security.ResourceSecurity;
 import io.trino.server.security.oauth2.OAuth2Client;
+import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
-import jakarta.ws.rs.core.UriBuilder;
-import jakarta.ws.rs.core.UriInfo;
 
 import java.io.IOException;
 import java.net.URI;
@@ -31,6 +31,7 @@ import java.util.Optional;
 import static io.trino.server.security.ResourceSecurity.AccessType.PUBLIC;
 import static io.trino.server.security.ResourceSecurity.AccessType.WEB_UI;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_OAUTH2_LOGOUT;
+import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOCATION;
 import static io.trino.server.ui.OAuthWebUiCookie.delete;
 import static io.trino.web.ui.WebUiResources.webUiResource;
 import static java.util.Objects.requireNonNull;
@@ -48,17 +49,16 @@ public class OAuth2WebUiLogoutResource
 
     @ResourceSecurity(WEB_UI)
     @GET
-    public Response logout(@Context HttpHeaders httpHeaders, @Context UriInfo uriInfo)
+    public Response logout(@Context HttpHeaders httpHeaders, @BeanParam ExternalUriInfo externalUriInfo)
             throws IOException
     {
         Optional<String> idToken = OAuthIdTokenCookie.read(httpHeaders.getCookies());
-        URI callBackUri = UriBuilder.fromUri(uriInfo.getAbsolutePath())
-                .path("logout.html")
-                .build();
+        URI callbackUri = externalUriInfo.absolutePath(UI_OAUTH2_LOGOUT + "/logout.html");
+        String uiPath = externalUriInfo.absolutePath(UI_LOCATION).getRawPath();
 
-        return Response.seeOther(auth2Client.getLogoutEndpoint(idToken, callBackUri).orElse(callBackUri))
-                .cookie(OAuthIdTokenCookie.delete(httpHeaders.getCookies()))
-                .cookie(delete(httpHeaders.getCookies()))
+        return Response.seeOther(auth2Client.getLogoutEndpoint(idToken, callbackUri).orElse(callbackUri))
+                .cookie(OAuthIdTokenCookie.delete(httpHeaders.getCookies(), uiPath))
+                .cookie(delete(httpHeaders.getCookies(), uiPath))
                 .build();
     }
 

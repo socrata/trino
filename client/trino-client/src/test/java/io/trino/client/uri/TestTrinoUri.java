@@ -272,6 +272,31 @@ public class TestTrinoUri
     }
 
     @Test
+    public void testPathPrefix()
+    {
+        assertThat(createTrinoUri("trino://localhost:8080").getPathPrefix()).isEmpty();
+        assertThat(createTrinoUri("trino://localhost:8080?pathPrefix=/").getPathPrefix()).isEmpty();
+        assertThat(createTrinoUri("trino://localhost:8080?pathPrefix=/proxy").getPathPrefix()).isEqualTo("/proxy");
+        assertThat(createTrinoUri("trino://localhost:8080?pathPrefix=/proxy/").getPathPrefix()).isEqualTo("/proxy");
+        assertThat(createTrinoUri("trino://localhost:8080?pathPrefix=/proxy///").getPathPrefix()).isEqualTo("/proxy");
+        assertThat(createTrinoUri("trino://localhost:8080?pathPrefix=/proxy").getHttpUri()).isEqualTo(URI.create("http://localhost:8080/proxy"));
+        assertThat(createTrinoUri("trino://localhost:8080?pathPrefix=/proxy%20path").getHttpUri()).isEqualTo(URI.create("http://localhost:8080/proxy%20path"));
+        assertThat(TrinoUri.builder()
+                .setUri(URI.create("trino://localhost:8080"))
+                .setPathPrefix("/")
+                .build()
+                .getHttpUri())
+                .isEqualTo(URI.create("http://localhost:8080"));
+
+        assertInvalid("trino://localhost:8080?pathPrefix=proxy", "Connection property pathPrefix value is invalid");
+        assertInvalid("trino://localhost:8080?pathPrefix=", "Connection property pathPrefix value is empty");
+        assertInvalid("trino://localhost:8080?pathPrefix=/proxy//nested", "Connection property pathPrefix value is invalid");
+        assertInvalid("trino://localhost:8080?pathPrefix=/proxy/../nested", "Connection property pathPrefix value is invalid");
+        assertInvalid("trino://localhost:8080?pathPrefix=/proxy%3Fquery", "Connection property pathPrefix value is invalid");
+        assertInvalid("trino://localhost:8080?pathPrefix=/proxy%23fragment", "Connection property pathPrefix value is invalid");
+    }
+
+    @Test
     public void testUriWithoutCompression()
     {
         TrinoUri parameters = createTrinoUri("trino://localhost:8080?disableCompression=true");

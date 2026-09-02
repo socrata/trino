@@ -27,6 +27,7 @@ import static io.trino.client.uri.PropertyName.CLIENT_TAGS;
 import static io.trino.client.uri.PropertyName.DISABLE_COMPRESSION;
 import static io.trino.client.uri.PropertyName.EXTRA_CREDENTIALS;
 import static io.trino.client.uri.PropertyName.HTTP_PROXY;
+import static io.trino.client.uri.PropertyName.PATH_PREFIX;
 import static io.trino.client.uri.PropertyName.SOCKS_PROXY;
 import static io.trino.client.uri.PropertyName.SSL_TRUST_STORE_PASSWORD;
 import static io.trino.client.uri.PropertyName.SSL_TRUST_STORE_PATH;
@@ -295,6 +296,16 @@ public class TestTrinoDriverUri
 
         assertThat(createDriverUri("jdbc:trino://localhost:8080", properties("path", "catalog.schema,schema2")).getPath()).hasValue(ImmutableList.of("catalog.schema", "schema2"));
         assertThat(createDriverUri("jdbc:trino://localhost:8080", properties("path", "schema")).getPath()).hasValue(ImmutableList.of("schema"));
+    }
+
+    @Test
+    public void testPathPrefix()
+            throws SQLException
+    {
+        TrinoDriverUri parameters = createDriverUri("jdbc:trino://localhost:8080?pathPrefix=/proxy/");
+        assertThat(parameters.getPathPrefix()).isEqualTo("/proxy");
+        assertThat(parameters.getHttpUri()).isEqualTo(URI.create("http://localhost:8080/proxy"));
+        assertThat(parameters.getProperties().getProperty(PATH_PREFIX.toString())).isEqualTo("/proxy/");
     }
 
     @Test

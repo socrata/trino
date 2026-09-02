@@ -15,6 +15,7 @@ package io.trino.server.security.oauth2;
 
 import com.google.inject.Inject;
 import io.airlift.log.Logger;
+import io.trino.server.ExternalUriInfo;
 import io.trino.server.security.AbstractBearerAuthenticator;
 import io.trino.server.security.AuthenticationException;
 import io.trino.server.security.UserMapping;
@@ -48,7 +49,11 @@ public class OAuth2Authenticator
     private final TokenRefresher tokenRefresher;
 
     @Inject
-    public OAuth2Authenticator(OAuth2Client client, OAuth2Config config, TokenRefresher tokenRefresher, TokenPairSerializer tokenPairSerializer)
+    public OAuth2Authenticator(
+            OAuth2Client client,
+            OAuth2Config config,
+            TokenRefresher tokenRefresher,
+            TokenPairSerializer tokenPairSerializer)
     {
         this.client = requireNonNull(client, "service is null");
         this.principalField = config.getPrincipalField();
@@ -100,7 +105,7 @@ public class OAuth2Authenticator
         return currentToken
                 .flatMap(this::deserializeToken)
                 .flatMap(tokenRefresher::refreshToken)
-                .map(refreshId -> request.getUriInfo().getBaseUri().resolve(getTokenUri(refreshId)))
+                .map(refreshId -> ExternalUriInfo.from(request).absolutePath(getTokenUri(refreshId)))
                 .map(tokenUri -> new AuthenticationException(message, format("Bearer x_token_server=\"%s\"", tokenUri)))
                 .orElseGet(() -> needAuthentication(request, message));
     }
@@ -108,8 +113,11 @@ public class OAuth2Authenticator
     private AuthenticationException needAuthentication(ContainerRequestContext request, String message)
     {
         UUID authId = UUID.randomUUID();
-        URI initiateUri = request.getUriInfo().getBaseUri().resolve(getInitiateUri(authId));
-        URI tokenUri = request.getUriInfo().getBaseUri().resolve(getTokenUri(authId));
-        return new AuthenticationException(message, format("Bearer x_redirect_server=\"%s\", x_token_server=\"%s\"", initiateUri, tokenUri));
+        ExternalUriInfo externalUriInfo = ExternalUriInfo.from(request);
+        URI initiateUri = externalUriInfo.absolutePath(getInitiateUri(authId));
+        URI tokenUri = externalUriInfo.absolutePath(getTokenUri(authId));
+        return new AuthenticationException(
+                message,
+                format("Bearer x_redirect_server=\"%s\", x_token_server=\"%s\"", initiateUri, tokenUri));
     }
 }

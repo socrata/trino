@@ -64,6 +64,8 @@ import static io.airlift.testing.Closeables.closeAll;
 import static io.trino.client.OkHttpUtil.setupInsecureSsl;
 import static io.trino.server.security.jwt.JwtUtil.newJwtBuilder;
 import static io.trino.server.security.jwt.JwtUtil.newJwtParserBuilder;
+import static io.trino.server.security.oauth2.NonceCookie.NONCE_COOKIE;
+import static io.trino.server.security.oauth2.OAuth2CallbackResource.CALLBACK_ENDPOINT;
 import static io.trino.server.security.oauth2.TokenEndpointAuthMethod.CLIENT_SECRET_BASIC;
 import static io.trino.server.ui.OAuthIdTokenCookie.ID_TOKEN_COOKIE;
 import static io.trino.server.ui.OAuthWebUiCookie.OAUTH2_COOKIE;
@@ -81,6 +83,7 @@ import static org.junit.jupiter.api.parallel.ExecutionMode.CONCURRENT;
 public abstract class BaseOAuth2WebUiAuthenticationFilterTest
 {
     private static final NodeVersion TEST_VERSION = new NodeVersion("test-version");
+    private static final String FORWARDED_PREFIX = "/test-prefix";
 
     protected static final Duration TTL_ACCESS_TOKEN_IN_SECONDS = Duration.ofSeconds(5);
 
@@ -119,7 +122,10 @@ public abstract class BaseOAuth2WebUiAuthenticationFilterTest
         server = TestingTrinoServer.builder()
                 .setCoordinator(true)
                 .setAdditionalModule(new WebUiModule())
-                .setProperties(getOAuth2Config(idpUrl))
+                .setProperties(ImmutableMap.<String, String>builder()
+                        .putAll(getOAuth2Config(idpUrl))
+                        .put("http-server.process-forwarded", "true")
+                        .buildOrThrow())
                 .build();
         server.getInstance(Key.get(OAuth2Client.class)).load();
         serverUri = server.getHttpsBaseUrl();
@@ -192,6 +198,26 @@ public abstract class BaseOAuth2WebUiAuthenticationFilterTest
                 .newCall(uiCall().build())
                 .execute()) {
             assertRedirectResponse(response);
+        }
+    }
+
+    @Test
+    public void testUnauthorizedUICallWithForwardedPrefix()
+            throws IOException
+    {
+        try (Response response = httpClient
+                .newCall(uiCall()
+                        .header("X-Forwarded-Prefix", FORWARDED_PREFIX)
+                        .build())
+                .execute()) {
+            assertThat(response.code()).isEqualTo(SEE_OTHER.getStatusCode());
+            assertRedirectUrl(response.header(LOCATION), FORWARDED_PREFIX);
+
+            assertThat(Cookie.parseAll(response.request().url(), response.headers()))
+                    .filteredOn(cookie -> cookie.name().equals(NONCE_COOKIE))
+                    .singleElement()
+                    .extracting(Cookie::path)
+                    .isEqualTo(FORWARDED_PREFIX + CALLBACK_ENDPOINT);
         }
     }
 
@@ -430,7 +456,7 @@ public abstract class BaseOAuth2WebUiAuthenticationFilterTest
             throws MalformedURLException
     {
         assertThat(response.code()).isEqualTo(SEE_OTHER.getStatusCode());
-        assertRedirectUrl(response.header(LOCATION));
+        assertRedirectUrl(response.header(LOCATION), "");
     }
 
     private void assertUnauthorizedResponse(Response response)
@@ -441,7 +467,7 @@ public abstract class BaseOAuth2WebUiAuthenticationFilterTest
         assertThat(response.body().string()).isEqualTo("Unauthorized");
     }
 
-    private void assertRedirectUrl(String redirectUrl)
+    private void assertRedirectUrl(String redirectUrl, String forwardedPrefix)
             throws MalformedURLException
     {
         assertThat(redirectUrl).isNotNull();
@@ -454,7 +480,7 @@ public abstract class BaseOAuth2WebUiAuthenticationFilterTest
         assertThat(location.getPath()).isEqualTo("/oauth2/auth");
         assertThat(url.queryParameterValues("response_type")).isEqualTo(ImmutableList.of("code"));
         assertThat(url.queryParameterValues("scope")).isEqualTo(ImmutableList.of("openid"));
-        assertThat(url.queryParameterValues("redirect_uri")).isEqualTo(ImmutableList.of(serverUri + "/oauth2/callback"));
+        assertThat(url.queryParameterValues("redirect_uri")).isEqualTo(ImmutableList.of(serverUri + forwardedPrefix + CALLBACK_ENDPOINT));
         assertThat(url.queryParameterValues("client_id")).isEqualTo(ImmutableList.of(TRINO_CLIENT_ID));
         assertThat(url.queryParameterValues("state")).isNotNull();
     }

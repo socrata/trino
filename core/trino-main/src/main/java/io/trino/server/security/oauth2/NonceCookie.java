@@ -20,7 +20,6 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.Optional;
 
-import static io.trino.server.security.oauth2.OAuth2CallbackResource.CALLBACK_ENDPOINT;
 import static java.util.function.Predicate.not;
 
 public final class NonceCookie
@@ -30,11 +29,11 @@ public final class NonceCookie
 
     private NonceCookie() {}
 
-    public static NewCookie create(String nonce, Instant tokenExpiration)
+    public static NewCookie create(String nonce, Instant tokenExpiration, String path)
     {
         return new NewCookie.Builder(NONCE_COOKIE)
                 .value(nonce)
-                .path(CALLBACK_ENDPOINT)
+                .path(path)
                 .expiry(Date.from(tokenExpiration))
                 .secure(true)
                 .httpOnly(true)
@@ -48,11 +47,11 @@ public final class NonceCookie
                 .filter(not(String::isBlank));
     }
 
-    public static NewCookie delete()
+    public static NewCookie delete(String path)
     {
         return new NewCookie.Builder(NONCE_COOKIE)
                 .value("delete")
-                .path(CALLBACK_ENDPOINT)
+                .path(path)
                 .maxAge(0)
                 .secure(true)
                 .httpOnly(true)

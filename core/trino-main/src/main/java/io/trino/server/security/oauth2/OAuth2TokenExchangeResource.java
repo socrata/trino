@@ -22,7 +22,6 @@ import io.airlift.json.JsonCodecFactory;
 import io.trino.server.ExternalUriInfo;
 import io.trino.server.security.ResourceSecurity;
 import io.trino.server.security.oauth2.OAuth2TokenExchange.TokenPoll;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.DELETE;
@@ -32,10 +31,10 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.container.AsyncResponse;
 import jakarta.ws.rs.container.Suspended;
-import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
+import java.net.URI;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -68,7 +67,11 @@ public class OAuth2TokenExchangeResource
     private final ScheduledExecutorService timeoutExecutor;
 
     @Inject
-    public OAuth2TokenExchangeResource(OAuth2TokenExchange tokenExchange, OAuth2Service service, @ForOAuth2 ExecutorService responseExecutor, @ForOAuth2 ScheduledExecutorService timeoutExecutor)
+    public OAuth2TokenExchangeResource(
+            OAuth2TokenExchange tokenExchange,
+            OAuth2Service service,
+            @ForOAuth2 ExecutorService responseExecutor,
+            @ForOAuth2 ScheduledExecutorService timeoutExecutor)
     {
         this.tokenExchange = requireNonNull(tokenExchange, "tokenExchange is null");
         this.service = requireNonNull(service, "service is null");
@@ -87,11 +90,16 @@ public class OAuth2TokenExchangeResource
     @Path("{authId}")
     @GET
     @Produces(MediaType.APPLICATION_JSON)
-    public void getAuthenticationToken(@PathParam("authId") UUID authId, @Suspended AsyncResponse asyncResponse, @Context HttpServletRequest request)
+    public void getAuthenticationToken(
+            @PathParam("authId") UUID authId,
+            @Suspended AsyncResponse asyncResponse,
+            @BeanParam ExternalUriInfo externalUriInfo)
     {
         if (authId == null) {
             throw new BadRequestException();
         }
+
+        URI nextUri = getExternalTokenUri(externalUriInfo, authId);
 
         // Do not drop the response from the cache on failure, as this would result in a
         // hang if the client retries the request. The response will timeout eventually.
@@ -99,7 +107,7 @@ public class OAuth2TokenExchangeResource
         ListenableFuture<Response> responseFuture = withFallbackAfterTimeout(
                 transform(tokenFuture, OAuth2TokenExchangeResource::toResponse, directExecutor()),
                 MAX_POLL_TIME,
-                () -> pendingResponse(request),
+                () -> pendingResponse(nextUri),
                 timeoutExecutor);
         bindAsyncResponse(asyncResponse, responseFuture, responseExecutor);
     }
@@ -115,9 +123,14 @@ public class OAuth2TokenExchangeResource
         throw new VerifyException("invalid TokenPoll state");
     }
 
-    private static Response pendingResponse(HttpServletRequest request)
+    static Response pendingResponse(URI nextUri)
     {
-        return Response.ok(jsonMap("nextUri", request.getRequestURL()), APPLICATION_JSON_TYPE).build();
+        return Response.ok(jsonMap("nextUri", nextUri), APPLICATION_JSON_TYPE).build();
+    }
+
+    static URI getExternalTokenUri(ExternalUriInfo externalUriInfo, UUID authId)
+    {
+        return externalUriInfo.absolutePath(getTokenUri(authId));
     }
 
     @DELETE

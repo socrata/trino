@@ -34,6 +34,8 @@ import java.util.Optional;
 import static io.trino.server.ServletSecurityUtils.authenticatedIdentity;
 import static io.trino.server.security.ResourceSecurity.AccessType.WEB_UI;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_AUTH_INFO;
+import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_COOKIE_PATH;
+import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOCATION;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOGOUT;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_OAUTH2_LOGOUT;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.getDeleteCookies;
@@ -69,11 +71,13 @@ public class OAuth2WebUiResource
     {
         Optional<String> idToken = OAuthIdTokenCookie.read(httpHeaders.getCookies());
         URI callbackUri = uriInfo.absolutePath(UI_OAUTH2_LOGOUT + "/logout.html");
+        String uiPath = uriInfo.absolutePath(UI_LOCATION).getRawPath();
+        String formUiPath = uriInfo.absolutePath(UI_COOKIE_PATH).getRawPath();
         return Response.seeOther(oAuth2Client.getLogoutEndpoint(idToken, callbackUri)
                         .orElse(callbackUri))
-                .cookie(OAuthIdTokenCookie.delete(httpHeaders.getCookies()))
-                .cookie(getDeleteCookies(httpHeaders.getCookies(), securityContext.isSecure()))
-                .cookie(delete(httpHeaders.getCookies()))
+                .cookie(OAuthIdTokenCookie.delete(httpHeaders.getCookies(), uiPath))
+                .cookie(getDeleteCookies(httpHeaders.getCookies(), securityContext.isSecure(), formUiPath))
+                .cookie(delete(httpHeaders.getCookies(), uiPath))
                 .build();
     }
 }

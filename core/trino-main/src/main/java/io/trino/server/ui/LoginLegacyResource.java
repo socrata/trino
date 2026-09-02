@@ -38,6 +38,7 @@ import static io.trino.server.security.ResourceSecurity.AccessType.WEB_UI;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.LEGACY_LOGIN_FORM;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.LEGACY_UI_LOGIN;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.LEGACY_UI_LOGOUT;
+import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_COOKIE_PATH;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_DISABLED;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.getDeleteCookies;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.redirectFromSuccessfulLoginResponse;
@@ -89,7 +90,12 @@ public class LoginLegacyResource
             return Response.seeOther(externalUriInfo.absolutePath(UI_DISABLED)).build();
         }
 
-        Optional<NewCookie[]> authenticationCookie = formWebUiAuthenticationManager.checkLoginCredentials(username, password, securityContext.isSecure());
+        String cookiePath = externalUriInfo.absolutePath(UI_COOKIE_PATH).getRawPath();
+        Optional<NewCookie[]> authenticationCookie = formWebUiAuthenticationManager.checkLoginCredentials(
+                username,
+                password,
+                securityContext.isSecure(),
+                cookiePath);
         if (authenticationCookie.isEmpty()) {
             // authentication failed, redirect back to the login page
             return Response.seeOther(externalUriInfo.absolutePath(LEGACY_LOGIN_FORM)).build();
@@ -111,8 +117,9 @@ public class LoginLegacyResource
         else {
             redirectLocation = externalUriInfo.absolutePath(UI_DISABLED);
         }
+        String cookiePath = externalUriInfo.absolutePath(UI_COOKIE_PATH).getRawPath();
         return Response.seeOther(redirectLocation)
-                .cookie(getDeleteCookies(httpHeaders.getCookies(), securityContext.isSecure()))
+                .cookie(getDeleteCookies(httpHeaders.getCookies(), securityContext.isSecure(), cookiePath))
                 .build();
     }
 }

@@ -123,12 +123,13 @@ public class OAuth2Service
         OAuth2Client.Request request = client.createAuthorizationRequest(state, callbackUri);
         // redirect the user to the OAuth2 server
         Response.ResponseBuilder response = Response.seeOther(request.getAuthorizationUri());
-        request.getNonce().ifPresent(nce -> response.cookie(NonceCookie.create(nce, challengeExpiration)));
+        request.getNonce().ifPresent(nce -> response.cookie(NonceCookie.create(nce, challengeExpiration, callbackUri.getRawPath())));
         return response.build();
     }
 
-    public Response handleOAuth2Error(String state, String error, String errorDescription, String errorUri)
+    public Response handleOAuth2Error(String state, String error, String errorDescription, String errorUri, ExternalUriInfo externalUriInfo)
     {
+        String callbackPath = externalUriInfo.absolutePath(CALLBACK_ENDPOINT).getRawPath();
         try {
             Claims stateClaims = parseState(state);
             Optional.ofNullable(stateClaims.get(HANDLER_STATE_CLAIM, String.class))
@@ -143,19 +144,22 @@ public class OAuth2Service
             LOG.debug(e, "Authentication response could not be verified invalid state: state=%s", state);
             return Response.status(BAD_REQUEST)
                     .entity(getInternalFailureHtml("Authentication response could not be verified"))
-                    .cookie(NonceCookie.delete())
+                    .cookie(NonceCookie.delete(callbackPath))
                     .build();
         }
 
         LOG.debug("OAuth server returned an error: error=%s, error_description=%s, error_uri=%s, state=%s", error, errorDescription, errorUri, state);
         return Response.ok()
                 .entity(getCallbackErrorHtml(error))
-                .cookie(NonceCookie.delete())
+                .cookie(NonceCookie.delete(callbackPath))
                 .build();
     }
 
     public Response finishOAuth2Challenge(String state, String code, ExternalUriInfo externalUriInfo, Optional<String> nonce)
     {
+        URI callbackUri = externalUriInfo.absolutePath(CALLBACK_ENDPOINT);
+        String callbackPath = callbackUri.getRawPath();
+        String uiPath = externalUriInfo.absolutePath(UI_LOCATION).getRawPath();
         Optional<String> handlerState;
         try {
             Claims stateClaims = parseState(state);
@@ -165,14 +169,14 @@ public class OAuth2Service
             LOG.debug(e, "Authentication response could not be verified invalid state: state=%s", state);
             return Response.status(BAD_REQUEST)
                     .entity(getInternalFailureHtml("Authentication response could not be verified"))
-                    .cookie(NonceCookie.delete())
+                    .cookie(NonceCookie.delete(callbackPath))
                     .build();
         }
 
         // Note: the Web UI may be disabled, so REST requests can not redirect to a success or error page inside of the Web UI
         try {
             // fetch access token
-            OAuth2Client.Response oauth2Response = client.getOAuth2Response(code, externalUriInfo.absolutePath(CALLBACK_ENDPOINT), nonce);
+            OAuth2Client.Response oauth2Response = client.getOAuth2Response(code, callbackUri, nonce);
 
             Instant cookieExpirationTime = tokenExpiration
                     .map(expiration -> Instant.now().plus(expiration))
@@ -180,10 +184,10 @@ public class OAuth2Service
             if (handlerState.isEmpty()) {
                 Response.ResponseBuilder builder = Response
                         .seeOther(externalUriInfo.absolutePath(UI_LOCATION))
-                        .cookie(OAuthWebUiCookie.create(tokenPairSerializer.serialize(fromOAuth2Response(oauth2Response)), cookieExpirationTime))
-                        .cookie(NonceCookie.delete());
+                        .cookie(OAuthWebUiCookie.create(tokenPairSerializer.serialize(fromOAuth2Response(oauth2Response)), cookieExpirationTime, uiPath))
+                        .cookie(NonceCookie.delete(callbackPath));
                 if (oauth2Response.getIdToken().isPresent()) {
-                    builder.cookie(OAuthIdTokenCookie.create(oauth2Response.getIdToken().get(), cookieExpirationTime));
+                    builder.cookie(OAuthIdTokenCookie.create(oauth2Response.getIdToken().get(), cookieExpirationTime, uiPath));
                 }
                 return builder.build();
             }
@@ -193,20 +197,20 @@ public class OAuth2Service
             Response.ResponseBuilder builder = Response.ok(getSuccessHtml());
             if (webUiOAuthEnabled) {
                 builder.cookie(
-                        OAuthWebUiCookie.create(tokenPairSerializer.serialize(fromOAuth2Response(oauth2Response)), cookieExpirationTime));
+                        OAuthWebUiCookie.create(tokenPairSerializer.serialize(fromOAuth2Response(oauth2Response)), cookieExpirationTime, uiPath));
 
                 if (oauth2Response.getIdToken().isPresent()) {
-                    builder.cookie(OAuthIdTokenCookie.create(oauth2Response.getIdToken().get(), cookieExpirationTime));
+                    builder.cookie(OAuthIdTokenCookie.create(oauth2Response.getIdToken().get(), cookieExpirationTime, uiPath));
                 }
             }
-            return builder.cookie(NonceCookie.delete()).build();
+            return builder.cookie(NonceCookie.delete(callbackPath)).build();
         }
         catch (ChallengeFailedException | RuntimeException e) {
             LOG.debug(e, "Authentication response could not be verified: state=%s", state);
             handlerState.ifPresent(value ->
                     tokenHandler.setTokenExchangeError(value, format("Authentication response could not be verified: state=%s", value)));
             return Response.status(BAD_REQUEST)
-                    .cookie(NonceCookie.delete())
+                    .cookie(NonceCookie.delete(callbackPath))
                     .entity(getInternalFailureHtml("Authentication response could not be verified"))
                     .build();
         }

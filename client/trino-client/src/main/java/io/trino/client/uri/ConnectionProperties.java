@@ -65,6 +65,7 @@ final class ConnectionProperties
 
     public static final ConnectionProperty<String, String> USER = new User();
     public static final ConnectionProperty<String, String> PASSWORD = new Password();
+    public static final ConnectionProperty<String, String> PATH_PREFIX = new PathPrefix();
     public static final ConnectionProperty<String, String> SESSION_USER = new SessionUser();
     public static final ConnectionProperty<String, Map<String, ClientSelectedRole>> ROLES = new Roles();
     public static final ConnectionProperty<String, HostAndPort> SOCKS_PROXY = new SocksProxy();
@@ -157,6 +158,7 @@ final class ConnectionProperties
             .add(KERBEROS_USE_CANONICAL_HOSTNAME)
             .add(LOCALE)
             .add(PASSWORD)
+            .add(PATH_PREFIX)
             .add(RESOURCE_ESTIMATES)
             .add(ROLES)
             .add(SCHEMA)
@@ -212,6 +214,41 @@ final class ConnectionProperties
         public Password()
         {
             super(PropertyName.PASSWORD, NOT_REQUIRED, ALLOWED, STRING_CONVERTER);
+        }
+    }
+
+    private static class PathPrefix
+            extends AbstractConnectionProperty<String, String>
+    {
+        public PathPrefix()
+        {
+            super(PropertyName.PATH_PREFIX, NOT_REQUIRED, ALLOWED, converter(PathPrefix::normalize, PathPrefix::encode));
+        }
+
+        private static String normalize(String pathPrefix)
+        {
+            checkArgument(!pathPrefix.isEmpty(), "path prefix is empty");
+            checkArgument(pathPrefix.startsWith("/"), "path prefix must start with '/'");
+            checkArgument(!pathPrefix.contains("?"), "path prefix must not contain a query");
+            checkArgument(!pathPrefix.contains("#"), "path prefix must not contain a fragment");
+            checkArgument(!pathPrefix.contains("\\"), "path prefix must not contain a backslash");
+
+            int end = pathPrefix.length();
+            while (end > 1 && pathPrefix.charAt(end - 1) == '/') {
+                end--;
+            }
+            String normalized = pathPrefix.substring(0, end);
+            checkArgument(!normalized.contains("//"), "path prefix must not contain empty path segments");
+            for (String segment : Splitter.on('/').split(normalized)) {
+                checkArgument(!segment.equals(".") && !segment.equals(".."), "path prefix must not contain dot segments");
+            }
+            return normalized.equals("/") ? "" : normalized;
+        }
+
+        private static String encode(String pathPrefix)
+        {
+            String normalized = normalize(pathPrefix);
+            return normalized.isEmpty() ? "/" : normalized;
         }
     }
 

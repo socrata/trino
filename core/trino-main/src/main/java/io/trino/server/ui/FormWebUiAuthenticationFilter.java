@@ -58,6 +58,7 @@ public class FormWebUiAuthenticationFilter
     private static final String TRINO_UI_AUDIENCE = "trino-ui";
     private static final String TRINO_UI_COOKIE = "Trino-UI-Token";
     static final String TRINO_FORM_LOGIN = "Trino-Form-Login";
+    static final String UI_COOKIE_PATH = "/ui";
     public static final String UI_LOCATION = "/ui/";
     static final String LEGACY_LOGIN_FORM = "/ui/legacy/login.html";
     static final String LEGACY_UI_LOGIN = "/ui/legacy/login";
@@ -74,7 +75,7 @@ public class FormWebUiAuthenticationFilter
     private final FormAuthenticator formAuthenticator;
     private final Optional<Authenticator> authenticator;
 
-    private static final MultipartUiCookie MULTIPART_COOKIE = new MultipartUiCookie(TRINO_UI_COOKIE, "/ui");
+    private static final MultipartUiCookie MULTIPART_COOKIE = new MultipartUiCookie(TRINO_UI_COOKIE, UI_COOKIE_PATH);
 
     @Inject
     public FormWebUiAuthenticationFilter(
@@ -251,10 +252,10 @@ public class FormWebUiAuthenticationFilter
         return Response.seeOther(externalUriInfo.absolutePath(UI_LOCATION));
     }
 
-    public Optional<NewCookie[]> checkLoginCredentials(String username, String password, boolean secure)
+    public Optional<NewCookie[]> checkLoginCredentials(String username, String password, boolean secure, String path)
     {
         return formAuthenticator.isValidCredential(username, password, secure)
-                .map(user -> createAuthenticationCookie(user, secure));
+                .map(user -> createAuthenticationCookie(user, secure, path));
     }
 
     Optional<String> getAuthenticatedUsername(ContainerRequestContext request)
@@ -270,14 +271,14 @@ public class FormWebUiAuthenticationFilter
         }
     }
 
-    private NewCookie[] createAuthenticationCookie(String userName, boolean secure)
+    private NewCookie[] createAuthenticationCookie(String userName, boolean secure, String path)
     {
-        return MULTIPART_COOKIE.create(jwtGenerator.apply(userName), null, secure);
+        return MULTIPART_COOKIE.create(jwtGenerator.apply(userName), null, secure, path);
     }
 
-    public static NewCookie[] getDeleteCookies(Map<String, Cookie> existingCookies, boolean isSecure)
+    public static NewCookie[] getDeleteCookies(Map<String, Cookie> existingCookies, boolean isSecure, String path)
     {
-        return MULTIPART_COOKIE.delete(existingCookies, isSecure);
+        return MULTIPART_COOKIE.delete(existingCookies, isSecure, path);
     }
 
     public boolean isPasswordAllowed(boolean secure)

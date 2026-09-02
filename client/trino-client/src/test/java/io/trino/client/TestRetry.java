@@ -17,6 +17,7 @@ import com.google.common.collect.ImmutableList;
 import io.airlift.units.Duration;
 import mockwebserver3.MockResponse;
 import mockwebserver3.MockWebServer;
+import mockwebserver3.RecordedRequest;
 import mockwebserver3.SocketEffect;
 import mockwebserver3.junit5.StartStop;
 import okhttp3.OkHttpClient;
@@ -142,6 +143,34 @@ public class TestRetry
             assertThat(client.isFinished()).isTrue();
         }
         assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
+    @Test
+    public void testPathPrefixAppliesOnlyToInitialRequest()
+            throws InterruptedException
+    {
+        OkHttpClient httpClient = new OkHttpClient();
+        ClientSession session = ClientSession.builder()
+                .server(server.url("/proxy").uri())
+                .timeZone(ZoneId.of("UTC"))
+                .source("test")
+                .clientRequestTimeout(Duration.valueOf("2s"))
+                .build();
+
+        server.enqueue(statusAndBody(HTTP_OK, newQueryResults("RUNNING")).build());
+        server.enqueue(statusAndBody(HTTP_OK, newQueryResults("FINISHED")).build());
+
+        try (StatementClient client = newStatementClient(httpClient, session, "SELECT 1", Optional.empty())) {
+            while (client.advance()) {
+                // consume all client data
+            }
+            assertThat(client.isFinished()).isTrue();
+        }
+
+        RecordedRequest initialRequest = server.takeRequest();
+        RecordedRequest nextRequest = server.takeRequest();
+        assertThat(initialRequest.getUrl().encodedPath()).isEqualTo("/proxy/v1/statement");
+        assertThat(nextRequest.getUrl().encodedPath()).isEqualTo("/v1/statement/20160128_214710_00012_rk68b/aa");
     }
 
     private String newQueryResults(String state)

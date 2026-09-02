@@ -55,6 +55,7 @@ public enum PropertyName
     KERBEROS_USE_CANONICAL_HOSTNAME("KerberosUseCanonicalHostname"),
     LOCALE("locale"),
     PASSWORD("password"),
+    PATH_PREFIX("pathPrefix"),
     SQL_PATH("path"),
     RESOURCE_ESTIMATES("resourceEstimates"),
     ROLES("roles"),

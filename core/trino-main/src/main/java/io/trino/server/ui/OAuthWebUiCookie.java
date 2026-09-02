@@ -30,9 +30,9 @@ public final class OAuthWebUiCookie
 
     private OAuthWebUiCookie() {}
 
-    public static NewCookie[] create(String token, Instant tokenExpiration)
+    public static NewCookie[] create(String token, Instant tokenExpiration, String path)
     {
-        return MULTIPART_COOKIE.create(token, tokenExpiration, true);
+        return MULTIPART_COOKIE.create(token, tokenExpiration, true, path);
     }
 
     public static Optional<String> read(Map<String, ? extends Cookie> availableCookies)
@@ -40,8 +40,8 @@ public final class OAuthWebUiCookie
         return MULTIPART_COOKIE.read(availableCookies);
     }
 
-    public static NewCookie[] delete(Map<String, ? extends Cookie> availableCookies)
+    public static NewCookie[] delete(Map<String, ? extends Cookie> availableCookies, String path)
     {
-        return MULTIPART_COOKIE.delete(availableCookies, true);
+        return MULTIPART_COOKIE.delete(availableCookies, true, path);
     }
 }

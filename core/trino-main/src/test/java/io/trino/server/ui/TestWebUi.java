@@ -56,6 +56,7 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.UriBuilder;
 import okhttp3.FormBody;
 import okhttp3.JavaNetCookieJar;
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -85,11 +86,13 @@ import java.util.Base64;
 import java.util.Date;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.collect.Iterables.getOnlyElement;
 import static com.google.common.net.HttpHeaders.AUTHORIZATION;
 import static com.google.common.net.HttpHeaders.LOCATION;
+import static com.google.common.net.HttpHeaders.SET_COOKIE;
 import static com.google.common.net.HttpHeaders.X_FORWARDED_HOST;
 import static com.google.common.net.HttpHeaders.X_FORWARDED_PORT;
 import static com.google.common.net.HttpHeaders.X_FORWARDED_PROTO;
@@ -103,16 +106,22 @@ import static io.trino.metadata.TestingMetadataManager.createTestingMetadataMana
 import static io.trino.server.ServletSecurityUtils.authenticatedIdentity;
 import static io.trino.server.security.ResourceSecurity.AccessType.WEB_UI;
 import static io.trino.server.security.jwt.JwtUtil.newJwtBuilder;
+import static io.trino.server.security.oauth2.NonceCookie.NONCE_COOKIE;
 import static io.trino.server.security.oauth2.OAuth2CallbackResource.CALLBACK_ENDPOINT;
 import static io.trino.server.security.oauth2.OAuth2Service.NONCE;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.LEGACY_LOGIN_FORM;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.LEGACY_UI_LOGIN;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.LEGACY_UI_LOGOUT;
 import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_DISABLED;
+import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOGIN_FORM;
+import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOCATION;
+import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_LOGOUT;
+import static io.trino.server.ui.FormWebUiAuthenticationFilter.UI_OAUTH2_LOGOUT;
 import static io.trino.server.ui.OAuthIdTokenCookie.ID_TOKEN_COOKIE;
 import static io.trino.server.ui.OAuthWebUiCookie.OAUTH2_COOKIE;
 import static io.trino.testing.assertions.Assert.assertEventually;
 import static jakarta.servlet.http.HttpServletResponse.SC_NOT_FOUND;
+import static jakarta.servlet.http.HttpServletResponse.SC_NO_CONTENT;
 import static jakarta.servlet.http.HttpServletResponse.SC_OK;
 import static jakarta.servlet.http.HttpServletResponse.SC_SEE_OTHER;
 import static jakarta.servlet.http.HttpServletResponse.SC_TEMPORARY_REDIRECT;
@@ -131,6 +140,8 @@ import static org.junit.jupiter.api.parallel.ExecutionMode.CONCURRENT;
 @Execution(CONCURRENT)
 public class TestWebUi
 {
+    private static final String X_FORWARDED_PREFIX = "X-Forwarded-Prefix";
+    private static final String FORWARDED_PREFIX = "/test-prefix";
     private static final String LOCALHOST_KEYSTORE = Resources.getResource("cert/localhost.pem").getPath();
     private static final String ALLOWED_USER_MAPPING_PATTERN = "(.*)@allowed";
     private static final Map<String, String> SECURE_PROPERTIES = ImmutableMap.<String, String>builder()
@@ -252,6 +263,75 @@ public class TestWebUi
             HttpServerInfo httpServerInfo = server.getInstance(Key.get(HttpServerInfo.class));
             testFormAuthentication(server, httpServerInfo, AUTHENTICATED_USER, TEST_PASSWORD, true);
             testFormAuthentication(server, httpServerInfo, AUTHENTICATED_USER, TEST_PASSWORD2, true);
+        }
+    }
+
+    @Test
+    public void testFormAuthenticationWithForwardedPrefix()
+            throws Exception
+    {
+        try (TestingTrinoServer server = TestingTrinoServer.builder()
+                .setProperties(ImmutableMap.<String, String>builder()
+                        .putAll(SECURE_PROPERTIES)
+                        .put("http-server.authentication.type", "password")
+                        .put("password-authenticator.config-files", passwordConfigDummy.toString())
+                        .buildOrThrow())
+                .build()) {
+            server.getInstance(Key.get(PasswordAuthenticatorManager.class)).setAuthenticators(TestWebUi::authenticate);
+            URI baseUri = server.getInstance(Key.get(HttpServerInfo.class)).getHttpsUri();
+
+            Request loginRequest = new Request.Builder()
+                    .url(getLoginLocation(baseUri))
+                    .header(X_FORWARDED_PREFIX, FORWARDED_PREFIX)
+                    .post(new FormBody.Builder()
+                            .add("username", AUTHENTICATED_USER)
+                            .add("password", TEST_PASSWORD)
+                            .build())
+                    .build();
+            HttpCookie authenticationCookie;
+            try (Response response = client.newCall(loginRequest).execute()) {
+                assertThat(response.code()).isEqualTo(SC_SEE_OTHER);
+                assertThat(response.header(LOCATION)).isEqualTo(getLocation(baseUri, FORWARDED_PREFIX + "/ui/"));
+                authenticationCookie = getOnlyElement(HttpCookie.parse(requireNonNull(response.header(SET_COOKIE))));
+                assertThat(authenticationCookie.getPath()).isEqualTo(FORWARDED_PREFIX + "/ui");
+            }
+
+            Request logoutRequest = new Request.Builder()
+                    .url(getLogoutLocation(baseUri))
+                    .header(X_FORWARDED_PREFIX, FORWARDED_PREFIX)
+                    .header("Cookie", authenticationCookie.getName() + "=" + authenticationCookie.getValue())
+                    .build();
+            try (Response response = client.newCall(logoutRequest).execute()) {
+                assertThat(response.code()).isEqualTo(SC_SEE_OTHER);
+                assertThat(response.header(LOCATION)).isEqualTo(getLocation(baseUri, FORWARDED_PREFIX + LEGACY_LOGIN_FORM));
+                HttpCookie deletedCookie = getOnlyElement(HttpCookie.parse(requireNonNull(response.header(SET_COOKIE))));
+                assertThat(deletedCookie.getPath()).isEqualTo(FORWARDED_PREFIX + "/ui");
+                assertThat(deletedCookie.getMaxAge()).isZero();
+            }
+
+            Request modernLoginRequest = new Request.Builder()
+                    .url(getLocation(baseUri, UI_LOGIN_FORM))
+                    .header(X_FORWARDED_PREFIX, FORWARDED_PREFIX)
+                    .post(RequestBody.create(
+                            "{\"username\":\"" + AUTHENTICATED_USER + "\",\"password\":\"" + TEST_PASSWORD + "\"}",
+                            MediaType.get("application/json")))
+                    .build();
+            HttpCookie modernAuthenticationCookie;
+            try (Response response = client.newCall(modernLoginRequest).execute()) {
+                assertThat(response.code()).isEqualTo(SC_NO_CONTENT);
+                modernAuthenticationCookie = getResponseCookie(response, "Trino-UI-Token");
+                assertThat(modernAuthenticationCookie.getPath()).isEqualTo(FORWARDED_PREFIX + "/ui");
+            }
+
+            Request modernLogoutRequest = new Request.Builder()
+                    .url(getLocation(baseUri, UI_LOGOUT))
+                    .header(X_FORWARDED_PREFIX, FORWARDED_PREFIX)
+                    .header(HttpHeaders.COOKIE, cookieHeader(modernAuthenticationCookie))
+                    .build();
+            try (Response response = client.newCall(modernLogoutRequest).execute()) {
+                assertThat(response.code()).isEqualTo(SC_NO_CONTENT);
+                assertDeletedCookie(response, "Trino-UI-Token", FORWARDED_PREFIX + "/ui");
+            }
         }
     }
 
@@ -750,6 +830,96 @@ public class TestWebUi
     }
 
     @Test
+    public void testOAuth2AuthenticatorWithForwardedPrefix()
+            throws Exception
+    {
+        OAuth2ClientStub oauthClient = new OAuth2ClientStub(true, Duration.ofMinutes(5));
+        TestingHttpServer jwkServer = createTestingJwkServer();
+        jwkServer.start();
+        try (TestingTrinoServer server = TestingTrinoServer.builder()
+                .setProperties(ImmutableMap.<String, String>builder()
+                        .putAll(OAUTH2_PROPERTIES)
+                        .put("http-server.authentication.oauth2.jwks-url", jwkServer.getBaseUrl().toString())
+                        .buildOrThrow())
+                .setAdditionalModule(binder -> newOptionalBinder(binder, OAuth2Client.class)
+                        .setBinding()
+                        .toInstance(oauthClient))
+                .build()) {
+            URI baseUri = server.getInstance(Key.get(HttpServerInfo.class)).getHttpsUri();
+            URI callbackUri = URI.create(getLocation(baseUri, FORWARDED_PREFIX + CALLBACK_ENDPOINT));
+            URI uiUri = URI.create(getLocation(baseUri, FORWARDED_PREFIX + UI_LOCATION));
+            URI logoutCallbackUri = URI.create(getLocation(baseUri, FORWARDED_PREFIX + UI_OAUTH2_LOGOUT + "/logout.html"));
+
+            HttpCookie nonceCookie;
+            Request authorizationRequest = new Request.Builder()
+                    .url(getUiLocation(baseUri))
+                    .header(X_FORWARDED_PREFIX, FORWARDED_PREFIX)
+                    .build();
+            try (Response response = client.newCall(authorizationRequest).execute()) {
+                assertThat(response.code()).isEqualTo(SC_SEE_OTHER);
+                assertThat(oauthClient.getAuthorizationCallbackUri()).isEqualTo(callbackUri);
+
+                nonceCookie = getResponseCookie(response, NONCE_COOKIE);
+                assertThat(nonceCookie.getPath()).isEqualTo(callbackUri.getRawPath());
+            }
+
+            Request callbackRequest = new Request.Builder()
+                    .url(uriBuilderFrom(baseUri)
+                            .replacePath(CALLBACK_ENDPOINT)
+                            .addParameter("code", "TEST_CODE")
+                            .addParameter("state", oauthClient.getAuthorizationState())
+                            .toString())
+                    .header(X_FORWARDED_PREFIX, FORWARDED_PREFIX)
+                    .header(HttpHeaders.COOKIE, cookieHeader(nonceCookie))
+                    .build();
+            HttpCookie oauthCookie;
+            HttpCookie idTokenCookie;
+            try (Response response = client.newCall(callbackRequest).execute()) {
+                assertThat(response.code()).isEqualTo(SC_SEE_OTHER);
+                assertThat(response.header(LOCATION)).isEqualTo(uiUri.toString());
+                assertThat(oauthClient.getTokenCallbackUri()).isEqualTo(callbackUri);
+                assertThat(oauthClient.getResponseNonce()).contains(nonceCookie.getValue());
+
+                oauthCookie = getResponseCookie(response, OAUTH2_COOKIE);
+                idTokenCookie = getResponseCookie(response, ID_TOKEN_COOKIE);
+                assertThat(oauthCookie.getPath()).isEqualTo(uiUri.getRawPath());
+                assertThat(idTokenCookie.getPath()).isEqualTo(uiUri.getRawPath());
+                assertDeletedCookie(response, NONCE_COOKIE, callbackUri.getRawPath());
+            }
+
+            String sessionCookies = cookieHeader(oauthCookie) + "; " + cookieHeader(idTokenCookie);
+            Request uiRequest = new Request.Builder()
+                    .url(getUiLocation(baseUri))
+                    .header(X_FORWARDED_PREFIX, FORWARDED_PREFIX)
+                    .header(HttpHeaders.COOKIE, sessionCookies)
+                    .build();
+            try (Response response = client.newCall(uiRequest).execute()) {
+                assertThat(response.code()).isEqualTo(SC_OK);
+            }
+
+            assertOAuth2LogoutWithForwardedPrefix(
+                    client,
+                    baseUri,
+                    UI_LOGOUT,
+                    sessionCookies,
+                    oauthClient,
+                    logoutCallbackUri,
+                    uiUri.getRawPath());
+            assertOAuth2LogoutWithForwardedPrefix(
+                    client,
+                    baseUri,
+                    UI_OAUTH2_LOGOUT,
+                    sessionCookies,
+                    oauthClient,
+                    logoutCallbackUri,
+                    uiUri.getRawPath());
+        }
+        finally {
+            jwkServer.stop();
+        }
+    }
+
+    @Test
     public void testOAuth2AuthenticatorWithoutOpenIdScope()
             throws Exception
     {
@@ -1040,6 +1210,50 @@ public class TestWebUi
                         .toString(),
                 getUiLocation(baseUri),
                 false);
+    }
+
+    private static void assertOAuth2LogoutWithForwardedPrefix(
+            OkHttpClient client,
+            URI baseUri,
+            String logoutPath,
+            String sessionCookies,
+            OAuth2ClientStub oauthClient,
+            URI logoutCallbackUri,
+            String uiCookiePath)
+            throws IOException
+    {
+        Request request = new Request.Builder()
+                .url(getLocation(baseUri, logoutPath))
+                .header(X_FORWARDED_PREFIX, FORWARDED_PREFIX)
+                .header(HttpHeaders.COOKIE, sessionCookies)
+                .build();
+        try (Response response = client.newCall(request).execute()) {
+            assertThat(response.code()).isEqualTo(SC_SEE_OTHER);
+            assertThat(oauthClient.getLogoutCallbackUri()).isEqualTo(logoutCallbackUri);
+            assertDeletedCookie(response, OAUTH2_COOKIE, uiCookiePath);
+            assertDeletedCookie(response, ID_TOKEN_COOKIE, uiCookiePath);
+        }
+    }
+
+    private static void assertDeletedCookie(Response response, String name, String path)
+    {
+        HttpCookie cookie = getResponseCookie(response, name);
+        assertThat(cookie.getPath()).isEqualTo(path);
+        assertThat(cookie.getMaxAge()).isZero();
+    }
+
+    private static HttpCookie getResponseCookie(Response response, String name)
+    {
+        return response.headers(SET_COOKIE).stream()
+                .flatMap(header -> HttpCookie.parse(header).stream())
+                .filter(cookie -> cookie.getName().equals(name))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Response does not contain cookie: " + name));
+    }
+
+    private static String cookieHeader(HttpCookie cookie)
+    {
+        return cookie.getName() + "=" + cookie.getValue();
     }
 
     private static void assertCookieWithRefreshToken(TestingTrinoServer server, HttpCookie authCookie, String accessToken)
@@ -1349,6 +1563,11 @@ public class TestWebUi
         private final Optional<String> nonce;
         private final Optional<String> idToken;
         private final boolean supportsEndsessionEndpoint;
+        private final AtomicReference<String> authorizationState = new AtomicReference<>();
+        private final AtomicReference<URI> authorizationCallbackUri = new AtomicReference<>();
+        private final AtomicReference<URI> tokenCallbackUri = new AtomicReference<>();
+        private final AtomicReference<Optional<String>> responseNonce = new AtomicReference<>(Optional.empty());
+        private final AtomicReference<URI> logoutCallbackUri = new AtomicReference<>();
 
         public OAuth2ClientStub()
         {
@@ -1389,6 +1608,8 @@ public class TestWebUi
         @Override
         public Request createAuthorizationRequest(String state, URI callbackUri)
         {
+            authorizationState.set(state);
+            authorizationCallbackUri.set(callbackUri);
             return new Request(URI.create("http://example.com/authorize"), nonce);
         }
 
@@ -1398,6 +1619,8 @@ public class TestWebUi
             if (!"TEST_CODE".equals(code)) {
                 throw new IllegalArgumentException("Expected TEST_CODE");
             }
+            tokenCallbackUri.set(callbackUri);
+            responseNonce.set(nonce);
             return new Response(accessToken, Instant.now().plus(accessTokenValidity), idToken, Optional.of(REFRESH_TOKEN));
         }
 
@@ -1420,6 +1643,7 @@ public class TestWebUi
         @Override
         public Optional<URI> getLogoutEndpoint(Optional<String> idToken, URI callbackUrl)
         {
+            logoutCallbackUri.set(callbackUrl);
             if (supportsEndsessionEndpoint) {
                 UriBuilder builder = UriBuilder.fromUri("http://example.com/oauth2/v1/logout");
                 idToken.ifPresent(token -> builder.queryParam("id_token_hint", token));
@@ -1437,6 +1661,31 @@ public class TestWebUi
         public Optional<String> getIdToken()
         {
             return idToken;
+        }
+
+        public String getAuthorizationState()
+        {
+            return authorizationState.get();
+        }
+
+        public URI getAuthorizationCallbackUri()
+        {
+            return authorizationCallbackUri.get();
+        }
+
+        public URI getTokenCallbackUri()
+        {
+            return tokenCallbackUri.get();
+        }
+
+        public Optional<String> getResponseNonce()
+        {
+            return responseNonce.get();
+        }
+
+        public URI getLogoutCallbackUri()
+        {
+            return logoutCallbackUri.get();
         }
 
         private static String issueToken(Claims claims)

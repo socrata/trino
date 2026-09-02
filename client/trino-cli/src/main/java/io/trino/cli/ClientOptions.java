@@ -70,6 +70,7 @@ import static io.trino.client.uri.PropertyName.KERBEROS_REMOTE_SERVICE_NAME;
 import static io.trino.client.uri.PropertyName.KERBEROS_SERVICE_PRINCIPAL_PATTERN;
 import static io.trino.client.uri.PropertyName.KERBEROS_USE_CANONICAL_HOSTNAME;
 import static io.trino.client.uri.PropertyName.PASSWORD;
+import static io.trino.client.uri.PropertyName.PATH_PREFIX;
 import static io.trino.client.uri.PropertyName.RESOURCE_ESTIMATES;
 import static io.trino.client.uri.PropertyName.SCHEMA;
 import static io.trino.client.uri.PropertyName.SESSION_PROPERTIES;
@@ -109,6 +110,10 @@ public class ClientOptions
 
     @Option(names = "--server", paramLabel = "<server>", description = "Trino server location (default: " + SERVER_DEFAULT + ")")
     public Optional<String> server;
+
+    @PropertyMapping(PATH_PREFIX)
+    @Option(names = "--path-prefix", paramLabel = "<path>", description = "Path prefix for client requests to Trino server")
+    public Optional<String> pathPrefix;
 
     @PropertyMapping(KERBEROS_SERVICE_PRINCIPAL_PATTERN)
     @Option(names = "--krb5-service-principal-pattern", paramLabel = "<pattern>", defaultValue = "$${SERVICE}@$${HOST}", description = "Remote kerberos service principal pattern " + DEFAULT_VALUE)
@@ -388,6 +393,7 @@ public class ClientOptions
         TrinoUri.Builder builder = TrinoUri.builder()
                 .setUri(uri)
                 .setRestrictedProperties(bannedProperties);
+        pathPrefix.ifPresent(builder::setPathPrefix);
         catalog.ifPresent(builder::setCatalog);
         schema.ifPresent(builder::setSchema);
         user.ifPresent(builder::setUser);

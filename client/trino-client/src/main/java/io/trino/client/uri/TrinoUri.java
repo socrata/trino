@@ -76,6 +76,7 @@ import static io.trino.client.uri.ConnectionProperties.KERBEROS_SERVICE_PRINCIPA
 import static io.trino.client.uri.ConnectionProperties.KERBEROS_USE_CANONICAL_HOSTNAME;
 import static io.trino.client.uri.ConnectionProperties.LOCALE;
 import static io.trino.client.uri.ConnectionProperties.PASSWORD;
+import static io.trino.client.uri.ConnectionProperties.PATH_PREFIX;
 import static io.trino.client.uri.ConnectionProperties.RESOURCE_ESTIMATES;
 import static io.trino.client.uri.ConnectionProperties.ROLES;
 import static io.trino.client.uri.ConnectionProperties.SCHEMA;
@@ -178,7 +179,12 @@ public class TrinoUri
 
     public URI getHttpUri()
     {
-        return URI.create(format("%s://%s:%d", isUseSecureConnection() ? "https" : "http", uri.getHost(), getPort()));
+        try {
+            return new URI(isUseSecureConnection() ? "https" : "http", null, uri.getHost(), getPort(), getPathPrefix(), null, null);
+        }
+        catch (URISyntaxException e) {
+            throw new IllegalArgumentException("Invalid HTTP URI", e);
+        }
     }
 
     private int getPort()
@@ -278,6 +284,11 @@ public class TrinoUri
     public Optional<String> getPassword()
     {
         return resolveOptional(PASSWORD);
+    }
+
+    public String getPathPrefix()
+    {
+        return resolveWithDefault(PATH_PREFIX, "");
     }
 
     public SslVerificationMode getSslVerification()
@@ -794,6 +805,11 @@ public class TrinoUri
         public Builder setPassword(String password)
         {
             return setProperty(PASSWORD, requireNonNull(password, "password is null"));
+        }
+
+        public Builder setPathPrefix(String pathPrefix)
+        {
+            return setProperty(PATH_PREFIX, requireNonNull(pathPrefix, "pathPrefix is null"));
         }
 
         public Builder setSessionUser(String sessionUser)

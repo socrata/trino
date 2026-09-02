@@ -34,6 +34,7 @@ import static io.trino.client.uri.ConnectionProperties.HTTP_LOGGING_LEVEL;
 import static io.trino.client.uri.ConnectionProperties.HTTP_PROXY;
 import static io.trino.client.uri.ConnectionProperties.LOCALE;
 import static io.trino.client.uri.ConnectionProperties.PASSWORD;
+import static io.trino.client.uri.ConnectionProperties.PATH_PREFIX;
 import static io.trino.client.uri.ConnectionProperties.RESOURCE_ESTIMATES;
 import static io.trino.client.uri.ConnectionProperties.ROLES;
 import static io.trino.client.uri.ConnectionProperties.SESSION_PROPERTIES;
@@ -60,6 +61,7 @@ public class TestTrinoUriBuilder
     {
         assertRoundTrip(USER, "marian", "marian");
         assertRoundTrip(PASSWORD, "password", "password");
+        assertRoundTrip(PATH_PREFIX, "/proxy", "/proxy");
         assertRoundTrip(CATALOG, "test", "test");
         assertRoundTrip(SESSION_USER, "test", "test");
         assertRoundTrip(SOCKS_PROXY, HostAndPort.fromParts("proxy", 443), "proxy:443");
